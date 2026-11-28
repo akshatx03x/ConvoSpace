@@ -1,0 +1,85 @@
+name: Deploy to Amazon ECS
+
+on:
+  push:
+    branches:
+      - main
+
+# Permissions required for AWS IAM OIDC Federation
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: production-ecs-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build & Deploy to Amazon ECS
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials (IAM OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          # IAM Role with GitHub OIDC Trust Policy
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ vars.AWS_REGION || secrets.AWS_REGION }}
+          audience: sts.amazonaws.com
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, Tag, and Push Image to Amazon ECR
+        id: build-image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || secrets.ECR_REPOSITORY }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          echo "Building single container (Frontend + Backend)..."
+          docker build \
+            --build-arg VITE_API_BASE_URL="" \
+            --build-arg VITE_GOOGLE_CLIENT_ID="${{ secrets.GOOGLE_CLIENT_ID }}" \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:latest \
+            .
+
+          echo "Pushing images to ECR..."
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+
+          echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+
+      - name: Render Amazon ECS Task Definition
+        id: render-task-def
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: task-definition.json
+          container-name: ${{ vars.ECS_CONTAINER_NAME || secrets.ECS_CONTAINER_NAME || 'convospace-app' }}
+          image: ${{ steps.build-image.outputs.image }}
+
+      - name: Deploy Task Definition to Amazon ECS
+        id: deploy-task
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render-task-def.outputs.task-definition }}
+          service: ${{ vars.ECS_SERVICE || secrets.ECS_SERVICE }}
+          cluster: ${{ vars.ECS_CLUSTER || secrets.ECS_CLUSTER }}
+          wait-for-service-stability: true
+
+      - name: Deployment Success Notification
+        if: success()
+        run: |
+          echo "✅ Successfully deployed commit ${{ github.sha }} to ECS service ${{ vars.ECS_SERVICE || secrets.ECS_SERVICE }}."
+
+      - name: Deployment Failure Alert
+        if: failure()
+        run: |
+          echo "::error::ECS Deployment failed. Check AWS ECS Events, Target Group health, and CloudWatch Logs."

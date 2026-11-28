@@ -4,6 +4,9 @@ import mongoose from 'mongoose';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import cookieParser from 'cookie-parser';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
 import authRoutes from './routes/authRoute.js';
 import fileRoutes from './routes/fileRoute.js';
 import geminiRoutes from './routes/geminiRoute.js';
@@ -14,20 +17,51 @@ import { deleteAllFiles } from './controllers/fileController.js';
 
 const app = express();
 dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PORT = process.env.PORT || 5000;
+
+// Resolve static public directory (Docker /app/public, or local)
+const publicPath = fs.existsSync(path.resolve('public'))
+  ? path.resolve('public')
+  : path.join(__dirname, 'public');
+
+// 1. Serve static frontend assets FIRST before body parsing & CORS
+if (fs.existsSync(publicPath)) {
+  app.use(express.static(publicPath));
+}
+
 app.use(express.json());
 app.use(cookieParser());
 app.use(cors({
   origin: (origin, callback) => {
+    // Allow requests with no origin (e.g. same-origin direct requests, curl, mobile apps)
+    if (!origin) return callback(null, true);
+
     const allowedOrigins = [
       "http://localhost:5173",
       "http://localhost:5174",
+      "http://localhost:5000",
+      `http://localhost:${PORT}`,
+      "http://127.0.0.1:5000",
+      `http://127.0.0.1:${PORT}`,
       "https://convospace-mu.vercel.app",
-      "null"  // Allow requests from file:// protocol (local files)
+      "null",
+      ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : []),
+      ...(process.env.CLIENT_URL ? [process.env.CLIENT_URL] : [])
     ];
-    if (!origin || allowedOrigins.includes(origin)) {
+
+    const isAllowed =
+      allowedOrigins.includes(origin) ||
+      /^http:\/\/localhost(:\d+)?$/.test(origin) ||
+      /^http:\/\/127\.0\.0\.1(:\d+)?$/.test(origin);
+
+    if (isAllowed) {
       callback(null, true);
     } else {
-      callback(new Error('Not allowed by CORS'));
+      // Do NOT pass Error object (new Error) to avoid crashing Express into 500
+      callback(null, false);
     }
   },
   methods: ["GET", "POST", "PUT", "DELETE"],
@@ -47,14 +81,29 @@ const connectDB = async () => {
 
 connectDB();
 
-const PORT = process.env.PORT || 5000;
-
+// API Routes
 app.use('/', authRoutes);
 app.use('/gemini', geminiRoutes);
 app.use('/', fileRoutes);
+
+// Health check endpoint for AWS ECS / ALB
 app.get('/health', (req, res) => {
   res.status(200).json({ status: 'UP', timestamp: new Date() });
 });
+
+// SPA Fallback: Serve React index.html for frontend client routes and page refreshes
+// Excludes static assets so missing assets return 404 rather than HTML
+app.use((req, res, next) => {
+  if (req.method === 'GET' && !req.path.startsWith('/assets/') && req.accepts('html')) {
+    const indexPath = path.join(publicPath, 'index.html');
+    if (fs.existsSync(indexPath)) {
+      return res.sendFile(indexPath);
+    }
+  }
+  next();
+});
+
+// Fallback for API routes that do not match
 app.get('/', (req, res) => {
   res.send('API is running...');
 });
@@ -180,7 +229,7 @@ io.on("connection", async (socket) => {
         users.delete(socket.id);
         socket.to(room).emit('user:left', { id: socket.id });
         console.log(`Notified room ${room} that socket ${socket.id} left`);
-        
+
         if (users.size === 0) {
           // Grace period for page refresh / reconnection before destroying room
           if (roomCleanupTimers.has(room)) {

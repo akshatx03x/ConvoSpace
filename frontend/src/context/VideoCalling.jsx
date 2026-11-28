@@ -10,7 +10,7 @@ import Footer from '../components/Extras/Footer.jsx';
 import FileUploader from '../pages/FileUploader.jsx';
 import Notepad from '../pages/Notepad.jsx';
 import Chats from '../pages/Chats.jsx';
-import { Zap, Mic, MicOff, Video, VideoOff, PhoneOff, Users, Clock, Copy, Check, ShieldCheck, AlertCircle } from 'lucide-react';
+import { Zap, Mic, MicOff, Video, VideoOff, PhoneOff, Users, Clock, Copy, Check, ShieldCheck, AlertCircle, X } from 'lucide-react';
 
 // Design Tokens from NavBar.jsx (unchanged)
 const DESIGN_TOKENS = {
@@ -76,7 +76,7 @@ const VideoCalling = () => {
       if (savedRoom && /^[A-Z0-9]{4,10}$/i.test(savedRoom.trim())) {
         return savedRoom.trim().toUpperCase();
       }
-    } catch (e) {
+    } catch {
       // fallback
     }
     return "";
@@ -112,7 +112,7 @@ const VideoCalling = () => {
         url.searchParams.delete('room');
         window.history.replaceState({}, '', url.pathname + (url.search ? url.search : ''));
       }
-    } catch (e) {
+    } catch {
       // ignore
     }
   }, []);
@@ -210,7 +210,7 @@ const VideoCalling = () => {
         url.searchParams.delete('room');
         window.history.replaceState({}, '', url.pathname + (url.search ? url.search : ''));
       }
-    } catch (e) {
+    } catch {
       // fallback
     }
   }, []);
@@ -250,6 +250,15 @@ const VideoCalling = () => {
 
   useEffect(() => {
     if (isJoined && !myStream && !mediaStarted) {
+      if (!navigator?.mediaDevices?.getUserMedia) {
+        const errorMsg = typeof window !== 'undefined' && !window.isSecureContext
+          ? "Camera/mic requires HTTPS or http://localhost. Insecure HTTP connections block media capture."
+          : "Camera and microphone are not supported or accessible in this browser.";
+        console.error('❌ Media error:', errorMsg);
+        setError(errorMsg);
+        return;
+      }
+
       console.log('🎥 Getting local media...');
       navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 1280 }, height: { ideal: 720 } },
@@ -339,6 +348,9 @@ const VideoCalling = () => {
     try {
       let stream = myStreamRef.current;
       if (!stream) {
+        if (!navigator?.mediaDevices?.getUserMedia) {
+          throw new Error('Camera/microphone is not accessible or requires a secure context (HTTPS/localhost).');
+        }
         stream = await navigator.mediaDevices.getUserMedia({
           video: { width: { ideal: 1280 }, height: { ideal: 720 } },
           audio: true
@@ -747,20 +759,6 @@ const VideoCalling = () => {
   }
 
   // In-Call/Joined State (The Dashboard)
-  const totalUsers = 1 + remoteUsers.length; // Local user + remote users
-
-  // FIX: Dynamic Grid Logic (Ensures good sizing for 1, 2, or 3 users)
-  const getVideoGridClass = (count) => {
-    if (count <= 1) return 'grid-cols-1';
-    if (count === 2) return 'grid-cols-1 lg:grid-cols-2';
-    if (count === 3) return 'grid-cols-1 md:grid-cols-3';
-    // For 4 or more, use a 2x2 on medium, and 3+ on large
-    return 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-3';
-  };
-
-  // Calculate grid class based on total users
-  const gridClass = getVideoGridClass(totalUsers);
-
   return (
     <div
       className="w-full p-4 sm:p-6 lg:p-8"
@@ -810,6 +808,22 @@ const VideoCalling = () => {
                 <span>Private Session &bull; URL Hidden</span>
               </div>
             </div>
+
+            {error && (
+              <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg flex items-center justify-between">
+                <div className="flex items-center space-x-2">
+                  <AlertCircle size={16} className="text-red-500 flex-shrink-0" />
+                  <span>{error}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setError(null)}
+                  className="text-red-500 hover:text-red-700 text-xs font-semibold ml-2 underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
 
             {/* FIX: Video Grid Wrapper - Handles the fixed height and overflow scroll */}
             <div
@@ -949,70 +963,77 @@ const VideoCalling = () => {
       {/* Leave Meeting Confirmation Modal */}
       {showLeaveModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-neutral-950/50 backdrop-blur-sm animate-in fade-in duration-150"
           onClick={handleCancelLeave}
           role="dialog"
           aria-modal="true"
           aria-labelledby="leave-modal-title"
         >
           <div
-            className="w-full max-w-md rounded-2xl p-6 sm:p-8 shadow-2xl transition-all transform scale-100 animate-in zoom-in-95 duration-200"
+            className="w-full max-w-[400px] bg-white rounded-2xl shadow-2xl border border-neutral-200/90 overflow-hidden transform animate-in zoom-in-95 duration-150"
             style={{
-              backgroundColor: SURFACE_BG,
-              border: `1px solid ${BORDER_COLOR}`,
-              boxShadow: DESIGN_TOKENS.shadows.lg,
+              boxShadow: '0 20px 40px -15px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(0, 0, 0, 0.05)',
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center space-x-4 mb-4">
-              <div
-                className="w-12 h-12 rounded-full flex items-center justify-center flex-shrink-0"
-                style={{ backgroundColor: '#FEE2E2', color: '#DC2626' }}
-              >
-                <AlertCircle size={26} />
-              </div>
-              <div>
-                <h3
-                  id="leave-modal-title"
-                  className="text-xl font-bold"
-                  style={{ color: PRIMARY_TEXT }}
-                >
-                  Leave Meeting?
-                </h3>
-                <p className="text-xs font-medium" style={{ color: SECONDARY_TEXT }}>
-                  Room: <span className="font-mono font-semibold" style={{ color: DESIGN_TOKENS.colors.primary }}>{room}</span>
-                </p>
-              </div>
-            </div>
-
-            <p className="text-sm mb-6 leading-relaxed" style={{ color: SECONDARY_TEXT }}>
-              Are you sure you want to leave the meeting? Your camera, microphone, and connection to all participants will be stopped.
-            </p>
-
-            <div className="flex items-center justify-end space-x-3">
+            {/* Top Bar with Room Tag & Close */}
+            <div className="flex items-center justify-between px-5 pt-4 pb-2">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-mono font-medium bg-neutral-100 text-neutral-600 border border-neutral-200/80">
+                Room {room}
+              </span>
               <button
                 type="button"
                 onClick={handleCancelLeave}
-                className="px-5 py-2.5 rounded-xl font-semibold text-sm transition-all duration-150 hover:bg-neutral-100 active:scale-95"
-                style={{
-                  backgroundColor: ELEVATED_BG,
-                  color: PRIMARY_TEXT,
-                  border: `1px solid ${BORDER_COLOR}`
-                }}
+                className="p-1 rounded-md text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 transition-colors"
+                aria-label="Close dialog"
               >
-                Cancel
+                <X size={16} />
               </button>
-              <button
-                type="button"
-                onClick={handleConfirmLeave}
-                className="px-5 py-2.5 rounded-xl font-semibold text-sm text-white transition-all duration-150 hover:bg-red-700 active:scale-95 flex items-center space-x-1.5 shadow-md"
-                style={{
-                  backgroundColor: '#DC2626',
-                }}
-              >
-                <PhoneOff size={16} className="mr-1" />
-                <span>Yes, Leave</span>
-              </button>
+            </div>
+
+            {/* Content Area */}
+            <div className="px-5 pb-5 pt-1">
+              <div className="flex items-start gap-3.5 mb-2">
+                <div className="w-9 h-9 rounded-xl bg-red-50 text-red-600 border border-red-100 flex items-center justify-center flex-shrink-0 mt-0.5">
+                  <PhoneOff size={17} strokeWidth={2.2} />
+                </div>
+                <div>
+                  <h3
+                    id="leave-modal-title"
+                    className="text-base font-semibold text-neutral-900 tracking-tight"
+                  >
+                    Leave call?
+                  </h3>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    {remoteUsers.length > 0
+                      ? `${remoteUsers.length} other participant${remoteUsers.length > 1 ? 's' : ''} in room`
+                      : 'You are the only person in this room'}
+                  </p>
+                </div>
+              </div>
+
+              <p className="text-xs text-neutral-600 leading-relaxed pl-12 pr-1 mb-5">
+                You will be disconnected from audio, video, and collaboration tools. You can rejoin at any time with the room code.
+              </p>
+
+              {/* Action Buttons */}
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-neutral-100">
+                <button
+                  type="button"
+                  onClick={handleCancelLeave}
+                  className="px-3.5 py-2 rounded-lg text-xs font-medium text-neutral-700 hover:bg-neutral-100 hover:text-neutral-900 transition-colors focus:outline-none focus:ring-2 focus:ring-neutral-200"
+                >
+                  Stay
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmLeave}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-red-600 hover:bg-red-700 active:scale-[0.98] transition-all shadow-sm focus:outline-none focus:ring-2 focus:ring-red-400 focus:ring-offset-1 flex items-center gap-1.5"
+                >
+                  <PhoneOff size={13} />
+                  <span>Leave Call</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -1,0 +1,28 @@
+# Dependencies
+**/node_modules
+**/*debug.log*
+
+# Git
+.git
+.gitignore
+
+# Secrets & Environment variables (Never bake into Docker image)
+**/.env
+**/.env.*
+!**/.env.example
+
+# Local build artifacts
+frontend/dist
+frontend/build
+
+# Uploads
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Testing & Coverage
+**/coverage
+**/*.test.*
+
+# OS specific files
+.DS_Store
+Thumbs.db

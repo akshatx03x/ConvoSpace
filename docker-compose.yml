@@ -1,0 +1,21 @@
+services:
+  convospace:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: convospace-app
+    ports:
+      - "5000:5000"
+    environment:
+      - NODE_ENV=production
+      - PORT=5000
+      - MONGO_URL=${MONGO_URL}
+      - JWT_SECRET=${JWT_SECRET}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
+    volumes:
+      - convospace-uploads:/app/uploads
+    restart: unless-stopped
+
+volumes:
+  convospace-uploads:
